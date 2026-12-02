@@ -25,9 +25,6 @@ def init_db():
     c = conn.cursor()
     
     # Создаем таблицы, если их нет
-    c.execute('''CREATE TABLE IF NOT EXISTS restaurants (
-        id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL)''')
-    
     c.execute('''CREATE TABLE IF NOT EXISTS dishes (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         category TEXT NOT NULL,
@@ -45,136 +42,156 @@ def init_db():
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         dish_id INTEGER NOT NULL,
         ingredient_id INTEGER NOT NULL,
-        grams REAL NOT NULL,
-        FOREIGN KEY(dish_id) REFERENCES dishes(id),
-        FOREIGN KEY(ingredient_id) REFERENCES ingredients(id))''')
-    
-    # Добавляем ресторан, если его нет
-    c.execute('INSERT OR IGNORE INTO restaurants (id, name) VALUES (1, ?)', ('Ресторан Tootsie',))
+        grams REAL NOT NULL)''')
     
     conn.commit()
     conn.close()
 
 init_db()
 
-# Инициализация состояния сессии
+# Инициализация сессии
 if 'selected_dish_id' not in st.session_state:
     st.session_state.selected_dish_id = None
-if 'new_category' not in st.session_state:
-    st.session_state.new_category = None
+if 'cat' not in st.session_state:
+    st.session_state.cat = None
+if 'station' not in st.session_state:
+    st.session_state.station = None
+if 'd_type' not in st.session_state:
+    st.session_state.d_type = None
 
-# --- БОКОВАЯ ПАНЕЛЬ (Создание и выбор) ---
+# --- БОКОВАЯ ПАНЕЛЬ ---
 st.sidebar.title("🏢 Ресторан Tootsie")
 st.sidebar.markdown("---")
-st.sidebar.header("Управление ТТК")
 
-# ШАГ 1: Категория
-with st.sidebar.expander("1. Категория", expanded=True):
-    new_category = st.selectbox("Выберите категорию", ["", "Кухня", "Бар", "Хозтовары"], key="cat_select")
-    if new_category != "" and new_category != st.session_state.new_category:
-        st.session_state.new_category = new_category
-        st.session_state.selected_dish_id = None # Сбрасываем выбор
+# ШАГ 1
+st.sidebar.subheader("1. Категория")
+new_cat = st.sidebar.selectbox("Выберите категорию", ["", "Кухня", "Бар", "Хозтовары"], key="sb_cat", label_visibility="collapsed")
+if new_cat != st.session_state.cat:
+    st.session_state.cat = new_cat
+    st.session_state.station = None
+    st.session_state.d_type = None
+    st.session_state.selected_dish_id = None
+    st.rerun()
+
+# ШАГ 2
+if st.session_state.cat == "Кухня":
+    st.sidebar.subheader("2. Цех")
+    new_station = st.sidebar.selectbox("Выберите цех", ["", "Холодный цех", "Горячий цех", "Гриль", "Бургерная", "Пицца", "Суши-бар", "Кондитерская", "Заготовка"], key="sb_station", label_visibility="collapsed")
+    if new_station != st.session_state.station:
+        st.session_state.station = new_station
+        st.session_state.d_type = None
+        st.session_state.selected_dish_id = None
+        st.rerun()
+elif st.session_state.cat in ["Бар", "Хозтовары"]:
+    st.session_state.station = "Основной"
+
+# ШАГ 3
+if st.session_state.cat and (st.session_state.station or st.session_state.cat in ["Бар", "Хозтовары"]):
+    st.sidebar.subheader("3. Тип")
+    new_type = st.sidebar.radio("Тип", ["Блюдо", "Полуфабрикат"], key="sb_type", horizontal=True, label_visibility="collapsed")
+    if new_type != st.session_state.d_type:
+        st.session_state.d_type = new_type
+        st.session_state.selected_dish_id = None
         st.rerun()
 
-# ШАГ 2: Цех (только для Кухни)
-if st.session_state.new_category == "Кухня":
-    with st.sidebar.expander("2. Цех", expanded=True):
-        new_station = st.selectbox("Выберите цех", ["", "Холодный цех", "Горячий цех", "Гриль", "Бургерная", "Пицца", "Суши-бар", "Кондитерская", "Заготовка"], key="station_select")
-        if new_station != "":
-            st.session_state.new_station = new_station
-
-# ШАГ 3: Тип (появляется только если выбран цех или категория не кухня)
-if (st.session_state.new_category == "Кухня" and "new_station" in st.session_state) or (st.session_state.new_category in ["Бар", "Хозтовары"]):
-    with st.sidebar.expander("3. Тип", expanded=True):
-        new_type = st.radio("Блюдо или Полуфабрикат?", ["Блюдо", "Полуфабрикат"], key="type_select")
-
-# ШАГ 4: Выбор или создание позиции
-if ('type_select' in st.session_state) and st.session_state.new_category:
-    with st.sidebar.expander("4. Позиция", expanded=True):
-        # Получаем список существующих позиций для выбранного типа и категории/цеха
-        conn = get_db()
-        query = "SELECT id, name FROM dishes WHERE category = ? AND type = ?"
-        params = [st.session_state.new_category, st.session_state.type_select]
-        
-        if st.session_state.new_category == "Кухня":
-            query += " AND station = ?"
-            params.append(st.session_state.new_station)
-            
-        existing_df = pd.read_sql_query(query, conn, params=params)
-        conn.close()
-        
-        # Выбор: создать новую или открыть существующую
-        action = st.radio("Действие:", ["Создать новую", "Открыть существующую"], horizontal=True)
-        
-        if action == "Создать новую":
-            new_name = st.text_input("Введите название новой позиции")
-            if st.button("Создать"):
-                if new_name:
-                    conn = get_db()
-                    c = conn.cursor()
-                    final_station = st.session_state.get('new_station', 'Основной')
-                    c.execute("INSERT INTO dishes (category, station, type, name) VALUES (?, ?, ?, ?)",
-                              (st.session_state.new_category, final_station, st.session_state.type_select, new_name))
-                    conn.commit()
-                    conn.close()
-                    st.success(f"'{new_name}' создано!")
-                    st.rerun()
-                else:
-                    st.error("Введите название!")
+# ШАГ 4 (Позиция и Справочник)
+if st.session_state.d_type:
+    st.sidebar.subheader(f"4. {st.session_state.d_type}")
+    
+    # Получаем существующие позиции
+    conn = get_db()
+    query = "SELECT id, name FROM dishes WHERE category = ? AND type = ?"
+    params = [st.session_state.cat, st.session_state.d_type]
+    if st.session_state.cat == "Кухня":
+        query += " AND station = ?"
+        params.append(st.session_state.station)
+    existing_df = pd.read_sql_query(query, conn, params=params)
+    
+    # Выбор действия
+    action = st.sidebar.radio("Действие:", ["Выбрать существующую", "Создать новую"], horizontal=True, label_visibility="collapsed")
+    
+    if action == "Создать новую":
+        new_name = st.sidebar.text_input("Название новой позиции", label_visibility="collapsed", placeholder="Введите название...")
+        if st.sidebar.button("Создать"):
+            if new_name:
+                c = conn.cursor()
+                c.execute("INSERT INTO dishes (category, station, type, name) VALUES (?, ?, ?, ?)",
+                          (st.session_state.cat, st.session_state.station, st.session_state.d_type, new_name))
+                conn.commit()
+                st.rerun()
+    else:
+        if not existing_df.empty:
+            dish_options = {row['name']: row['id'] for _, row in existing_df.iterrows()}
+            selected_name = st.sidebar.selectbox("Выберите позицию", [""] + list(dish_options.keys()), label_visibility="collapsed")
+            if selected_name != "":
+                st.session_state.selected_dish_id = dish_options[selected_name]
         else:
-            if not existing_df.empty:
-                dish_options = {row['name']: row['id'] for _, row in existing_df.iterrows()}
-                selected_name = st.selectbox("Выберите позицию", [""] + list(dish_options.keys()))
-                if selected_name != "":
-                    st.session_state.selected_dish_id = dish_options[selected_name]
-            else:
-                st.info("Нет существующих позиций.")
+            st.sidebar.info("Нет созданных позиций.")
+    
+    # Справочник ингредиентов внутри 4-го шага
+    st.sidebar.markdown("---")
+    st.sidebar.markdown("**📚 Справочник ингредиентов**")
+    with st.sidebar.expander("Управление ингредиентами"):
+        with st.form("add_ing"):
+            ing_name = st.text_input("Название", placeholder="Сыр Пармезан")
+            ing_price = st.number_input("Цена/кг", min_value=0.0)
+            if st.form_submit_button("Добавить в справочник"):
+                if ing_name and ing_price > 0:
+                    try:
+                        c = conn.cursor()
+                        c.execute("INSERT INTO ingredients (name, price) VALUES (?, ?)", (ing_name, ing_price))
+                        conn.commit()
+                        st.success("Добавлено!")
+                        st.rerun()
+                    except:
+                        st.error("Такой ингредиент уже есть!")
+        
+        # Просмотр справочника
+        ing_df = pd.read_sql_query("SELECT name as 'Название', price as 'Цена/кг' FROM ingredients", conn)
+        st.dataframe(ing_df, use_container_width=True, hide_index=True)
+    
+    conn.close()
 
 # --- ОСНОВНОЙ ЭКРАН ---
 st.title("📋 Технологическая карта")
 
 if st.session_state.selected_dish_id:
     dish_id = st.session_state.selected_dish_id
-    
     conn = get_db()
     c = conn.cursor()
-    c.execute("SELECT name, type FROM dishes WHERE id = ?", (dish_id,))
+    c.execute("SELECT name, type, category, station FROM dishes WHERE id = ?", (dish_id,))
     dish_data = c.fetchone()
     
-    st.subheader(f"{dish_data[0]} ({dish_data[1]})")
+    st.subheader(f"{dish_data[0]}")
+    st.caption(f"Категория: {dish_data[2]} | Цех: {dish_data[3]} | Тип: {dish_data[1]}")
     
-    # Загрузка фото (только для Блюд)
     if dish_data[1] == "Блюдо":
-        uploaded_file = st.file_uploader("Загрузите фото блюда", type=["jpg", "png"])
+        uploaded_file = st.file_uploader("Загрузите фото блюда", type=["jpg", "png", "jpeg"])
         if uploaded_file is not None:
-            st.image(uploaded_file, caption="Фото блюда", width=300)
-    else:
-        st.info("Для полуфабрикатов фото не требуется.")
+            st.image(uploaded_file, width=300)
     
-    # Добавление ингредиента в ТТК
-    st.markdown("**Добавить ингредиент (из справочника):**")
-    with st.form("add_ingredient_form"):
+    st.markdown("---")
+    st.markdown("**Добавить ингредиент в ТТК:**")
+    with st.form("add_recipe"):
         c.execute("SELECT id, name FROM ingredients")
         ing_list = c.fetchall()
         ing_dict = {row[1]: row[0] for row in ing_list}
         
         if not ing_dict:
-            st.warning("Справочник пуст. Добавьте ингредиенты в разделе ниже.")
-            selected_ing_name = None
+            st.warning("Справочник пуст. Добавьте ингредиенты в боковой панели.")
+            selected_ing = None
         else:
-            selected_ing_name = st.selectbox("Выберите ингредиент", list(ing_dict.keys()))
+            selected_ing = st.selectbox("Выберите ингредиент", list(ing_dict.keys()))
         
         ing_grams = st.number_input("Вес брутто (г)", min_value=0.0)
         
         if st.form_submit_button("Добавить в рецепт"):
-            if selected_ing_name and ing_grams > 0:
-                ing_id = ing_dict[selected_ing_name]
+            if selected_ing and ing_grams > 0:
+                ing_id = ing_dict[selected_ing]
                 c.execute("INSERT INTO recipes (dish_id, ingredient_id, grams) VALUES (?, ?, ?)", (dish_id, ing_id, ing_grams))
                 conn.commit()
-                st.success(f"'{selected_ing_name}' добавлен в ТТК!")
+                st.success(f"'{selected_ing}' добавлен!")
                 st.rerun()
-            else:
-                st.error("Выберите ингредиент и укажите вес")
     
     # Вывод ТТК
     c.execute('''SELECT i.name, r.grams, i.price, (r.grams / 1000) * i.price 
@@ -194,36 +211,6 @@ if st.session_state.selected_dish_id:
         st.metric("Цена продажи", f"{sell_price:.2f} ₽")
     else:
         st.info("В ТТК еще нет ингредиентов.")
-    
     conn.close()
 else:
-    st.info("👈 Выберите или создайте позицию в левой панели, чтобы открыть ТТК.")
-
-# --- СПРАВОЧНИК ИНГРЕДИЕНТОВ (внизу, скрытый) ---
-st.markdown("---")
-with st.expander("📚 Справочник ингредиентов (Полуфабрикаты)"):
-    with st.form("add_ingredient_db_form"):
-        new_ing_name = st.text_input("Название ингредиента (например, Сыр Пармезан)")
-        new_ing_price = st.number_input("Цена за 1 кг (руб)", min_value=0.0)
-        
-        if st.form_submit_button("Добавить в справочник"):
-            if new_ing_name and new_ing_price > 0:
-                conn = get_db()
-                c = conn.cursor()
-                try:
-                    c.execute("INSERT INTO ingredients (name, price) VALUES (?, ?)", (new_ing_name, new_ing_price))
-                    conn.commit()
-                    st.success(f"'{new_ing_name}' добавлен!")
-                except sqlite3.IntegrityError:
-                    st.error(f"Ингредиент '{new_ing_name}' уже существует!")
-                finally:
-                    conn.close()
-                    st.rerun()
-    
-    conn = get_db()
-    ing_df = pd.read_sql_query("SELECT name as 'Название', price as 'Цена за кг' FROM ingredients", conn)
-    conn.close()
-    if not ing_df.empty:
-        st.dataframe(ing_df, use_container_width=True, hide_index=True)
-    else:
-        st.info("Справочник пуст.")
+    st.info("👈 Завершите выбор в левой панели (Категория -> Цех -> Тип -> Позиция), чтобы открыть ТТК.")
