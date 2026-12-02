@@ -9,39 +9,17 @@ st.set_page_config(page_title="CostChef", page_icon="🍳", layout="wide")
 # Стили (Modern Dark Theme)
 st.markdown("""
 <style>
-    /* Основной фон */
     .stApp { background-color: #0e1117; }
-    
-    /* Кнопки */
     .stButton>button {
-        background-color: #007acc;
-        color: white;
-        border-radius: 8px;
-        border: none;
-        padding: 10px 24px;
-        font-weight: bold;
-        transition: all 0.3s ease;
+        background-color: #007acc; color: white; border-radius: 8px;
+        border: none; padding: 10px 24px; font-weight: bold; transition: all 0.3s ease;
     }
-    .stButton>button:hover {
-        background-color: #005a9e;
-        transform: translateY(-2px);
-    }
-    
-    /* Поля ввода */
+    .stButton>button:hover { background-color: #005a9e; transform: translateY(-2px); }
     .stTextInput>div>div>input, .stNumberInput>div>div>input {
-        background-color: #262730;
-        color: white;
-        border-radius: 5px;
+        background-color: #262730; color: white; border-radius: 5px;
     }
-    
-    /* Таблица */
-    .stDataFrame { background-color: #1e1e1e; }
-    
-    /* Карточки */
     div[data-testid="stMetric"] {
-        background-color: #262730;
-        padding: 15px;
-        border-radius: 10px;
+        background-color: #262730; padding: 15px; border-radius: 10px;
         border-left: 5px solid #007acc;
     }
 </style>
@@ -57,10 +35,11 @@ def init_db():
     c = conn.cursor()
     c.execute('''CREATE TABLE IF NOT EXISTS restaurants (
             id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE)''')
+    # Добавили колонку 'station' для цехов
     c.execute('''CREATE TABLE IF NOT EXISTS ingredients (
             id INTEGER PRIMARY KEY AUTOINCREMENT, restaurant_id INTEGER NOT NULL,
-            category TEXT NOT NULL, name TEXT NOT NULL, price REAL NOT NULL, 
-            grams REAL NOT NULL)''')
+            category TEXT NOT NULL, station TEXT NOT NULL, name TEXT NOT NULL, 
+            price REAL NOT NULL, grams REAL NOT NULL)''')
     c.execute('INSERT OR IGNORE INTO restaurants (name) VALUES (?)', ('Основной ресторан',))
     conn.commit()
     conn.close()
@@ -74,7 +53,18 @@ st.markdown("---")
 # Боковая панель
 st.sidebar.header("📦 Добавить ингредиент")
 with st.sidebar.form("add_form"):
+    # Вкладки категорий
     category = st.selectbox("Категория", ["Кухня", "Бар", "Хоз товары"])
+    
+    # Список цехов для Кухни (показывается только если выбрана Кухня)
+    if category == "Кухня":
+        station = st.selectbox("Цех", [
+            "Холодный цех", "Горячий цех", "Суши-бар", "Кондитерская", 
+            "Заготовка", "Гриль", "Бургерная", "Пицца", "Фритюр", "Паста", "Раздача"
+        ])
+    else:
+        station = "Основной"
+    
     name = st.text_input("Название (например, Сыр Пармезан)")
     price = st.number_input("Цена за 1 кг (руб)", min_value=0.0, step=0.1)
     grams = st.number_input("Вес порции (г)", min_value=0.0, step=0.1)
@@ -83,11 +73,11 @@ with st.sidebar.form("add_form"):
     if submitted and name and price > 0 and grams > 0:
         conn = get_db()
         c = conn.cursor()
-        c.execute('INSERT INTO ingredients (restaurant_id, category, name, price, grams) VALUES (?, ?, ?, ?, ?)',
-                  (1, category, name, price, grams))
+        c.execute('INSERT INTO ingredients (restaurant_id, category, station, name, price, grams) VALUES (?, ?, ?, ?, ?, ?)',
+                  (1, category, station, name, price, grams))
         conn.commit()
         conn.close()
-        st.sidebar.success(f"'{name}' добавлен!")
+        st.sidebar.success(f"'{name}' добавлен в {station}!")
 
 # Основной экран
 col1, col2 = st.columns([2, 1])
@@ -95,32 +85,41 @@ col1, col2 = st.columns([2, 1])
 with col1:
     st.subheader("Список ингредиентов")
     
+    # Фильтр по цеху
+    filter_station = st.selectbox("Показать ингредиенты из цеха:", 
+                                  ["Все", "Холодный цех", "Горячий цех", "Суши-бар", "Кондитерская", "Заготовка", "Гриль", "Бургерная", "Пицца", "Фритюр", "Паста", "Раздача"])
+    
     # Поиск
     search = st.text_input("🔍 Поиск по названию", "")
     
     # Загрузка данных
     conn = get_db()
-    query = "SELECT id, name, price, grams, (price / 1000) * grams, category FROM ingredients"
+    query = "SELECT id, name, price, grams, (price / 1000) * grams, category, station FROM ingredients WHERE 1=1"
     params = []
+    
+    if filter_station != "Все":
+        query += " AND station = ?"
+        params.append(filter_station)
+        
     if search:
-        query += " WHERE name LIKE ?"
+        query += " AND name LIKE ?"
         params.append(f"%{search}%")
+        
     df = pd.read_sql_query(query, conn, params=params)
     conn.close()
     
     # Вывод таблицы
     if not df.empty:
-        # Разделяем таблицу на два столбца: данные и кнопка удаления
-        df_display = df[["name", "price", "grams", "(price / 1000) * grams", "category"]].copy()
-        df_display.columns = ["Название", "Цена/кг", "Граммы", "Стоимость", "Категория"]
+        df_display = df[["name", "price", "grams", "(price / 1000) * grams", "category", "station"]].copy()
+        df_display.columns = ["Название", "Цена/кг", "Граммы", "Стоимость", "Категория", "Цех"]
         st.dataframe(df_display, use_container_width=True, hide_index=True)
         
-        # Кнопки удаления (выводим в отдельную колонку)
+        # Удаление
         with st.expander("🗑 Удалить ингредиент"):
             for index, row in df.iterrows():
                 col_a, col_b = st.columns([4, 1])
                 with col_a:
-                    st.write(f"{row['name']} ({row['grams']} г)")
+                    st.write(f"{row['name']} ({row['grams']} г) - {row['station']}")
                 with col_b:
                     if st.button("Удалить", key=f"del_{row['id']}"):
                         conn = get_db()
@@ -133,7 +132,7 @@ with col1:
         total = df["(price / 1000) * grams"].sum()
         st.metric("Итоговая себестоимость", f"{total:.2f} ₽")
     else:
-        st.info("Пока нет ингредиентов.")
+        st.info("Пока нет ингредиентов в этом цехе.")
 
 with col2:
     st.subheader("💰 Расчет")
@@ -148,26 +147,5 @@ with col2:
         
         st.markdown("---")
         if st.button("🧠 Спросить ИИ", use_container_width=True):
-            with st.spinner("Нейросеть думает..."):
-                ingredients_list = ", ".join([f"{row['name']}: {row['(price / 1000) * grams']:.2f} ₽" for _, row in df.iterrows()])
-                prompt = (f"У меня есть блюдо. Ингредиенты: {ingredients_list}. "
-                          f"Себестоимость: {total:.2f} ₽. "
-                          "Проанализируй и скажи: стоит ли поднять цену или заменить ингредиент?")
-                
-                try:
-                    response = requests.post(
-                        "http://127.0.0.1:1234/v1/chat/completions",
-                        json={
-                            "model": "local-model",
-                            "messages": [{"role": "user", "content": prompt}],
-                            "temperature": 0.2
-                        },
-                        timeout=120
-                    )
-                    if response.status_code == 200:
-                        answer = response.json()["choices"][0]["message"]["content"]
-                        st.success(answer)
-                    else:
-                        st.error("LM Studio вернул ошибку.")
-                except:
-                    st.error("❌ Не удалось подключиться к LM Studio. Запущен ли сервер на порту 1234?")
+            # Заглушка для ИИ (пока не подключили Yandex)
+            st.info("ИИ будет доступен после подключения Yandex Cloud.")
