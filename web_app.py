@@ -118,6 +118,10 @@ if st.session_state.d_type:
                 c.execute("INSERT INTO dishes (category, station, type, name) VALUES (?, ?, ?, ?)",
                           (st.session_state.cat, st.session_state.station, st.session_state.d_type, new_name))
                 conn.commit()
+                # Получаем ID только что созданной позиции
+                new_id = c.lastrowid
+                # Автоматически выбираем её
+                st.session_state.selected_dish_id = new_id
                 st.rerun()
     else:
         if not existing_df.empty:
